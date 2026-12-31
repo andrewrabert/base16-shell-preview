@@ -27,6 +27,7 @@ keys:
   up/down      move 1
   pgup/pgdown  move page
   home/end     go to beginning/end
+  /            search by name (enter to accept, esc to cancel)
   q            quit
   enter        enable theme and quit
 
@@ -35,3 +36,9 @@ optional arguments:
   --version   show program's version number and exit
   --sort-bg   sort themes by background (darkest to lightest)
 ```
+
+Press `/` and type part of a theme name to preview matches as you type.
+Search ignores case and prefers an exact name, then a prefix, then a match
+elsewhere in the name. Use Backspace to edit or Esc to return to the
+original selection. Enter keeps the match in the list. Press Enter again
+to enable it.
