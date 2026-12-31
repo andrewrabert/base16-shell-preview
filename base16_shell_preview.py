@@ -178,6 +178,8 @@ class ThemePreviewer(ScrollListWindow):
 
     def __init__(self, *args, selected_theme, **kwargs):
         super().__init__(*args, **kwargs)
+        self.value = None
+        self.query = None
         self.theme_indexes = {}
         for i, theme in enumerate(self.data):
             self.theme_indexes[theme.name] = i
@@ -192,9 +194,68 @@ class ThemePreviewer(ScrollListWindow):
     def format_right(theme):
         pass
 
+    def find_theme(self, query):
+        """Prefer exact names, then earlier substrings, then display order."""
+        query = query.casefold()
+        matches = []
+        for i, theme in enumerate(self.data):
+            name = theme.name.casefold()
+            if name == query:
+                return i
+            position = name.find(query)
+            if position >= 0:
+                matches.append((position, i))
+        if matches:
+            return min(matches)[1]
+
+    def handle_search_key(self, key):
+        if self.query is None:
+            self.search_start = self.offset, self.selected
+            self.query = ''
+        elif key == '\x1b':
+            self.offset, self.selected = self.search_start
+            self.query = None
+            return
+        elif key in ('\n', '\r', curses.KEY_ENTER):
+            if self.matched:
+                self.query = None
+            return
+        elif key in ('\b', '\x7f', curses.KEY_BACKSPACE):
+            self.query = self.query[:-1]
+        elif isinstance(key, str) and key.isprintable():
+            self.query += key
+        else:
+            return
+
+        if self.query:
+            index = self.find_theme(self.query)
+            self.matched = index is not None
+            if self.matched:
+                self.index = index
+        else:
+            self.matched = True
+            self.offset, self.selected = self.search_start
+
+    def _render_right(self):
+        super()._render_right()
+        if self.query is not None:
+            # Borrow the last swatch so search also works in a 22-line terminal.
+            prefix = '/' if self.matched else 'No match: /'
+            width = self.right_cols - len(prefix) - 1
+            if any(ord(c) > 127 for c in self.query):
+                width //= 2  # Allow for double-width characters.
+            text = self.query
+            if len(text) > width:
+                text = '...' + text[-(width - 3):]
+            self.right_window.move(self.lines - 1, 0)
+            self.right_window.clrtoeol()
+            self.right_window.addstr(prefix + text, curses.A_BOLD)
+
     def render(self):
+        previous = self.value
         super().render()
-        self.value.apply()
+        if self.value is not previous:
+            self.value.apply()
 
 
 def run_curses_app(stdscr, themes):
@@ -218,8 +279,6 @@ def run_curses_app(stdscr, themes):
         selected_theme=get_installed_theme(),
     )
 
-    win.render()
-
     movement_map = {
         curses.KEY_DOWN: win.down,
         curses.KEY_UP: win.up,
@@ -231,22 +290,24 @@ def run_curses_app(stdscr, themes):
 
     while True:
         win.render()
-        c = stdscr.getch()
+        c = stdscr.get_wch()
 
-        if c in movement_map:
-            movement_map[c]()
-        elif c == ord('q'):
-            end_run()
-            return
-        elif c == ord('\n'):
-            win.value.install()
-            end_run()
-            return
-        elif c == curses.KEY_RESIZE:
+        if c == curses.KEY_RESIZE:
             if curses.LINES < win.lines:
                 raise ValueError('Terminal has less than 22 lines.')
             elif curses.COLS < total_cols:
                 raise ValueError(f'Terminal has less than {total_cols} cols.')
+        elif win.query is not None or c == '/':
+            win.handle_search_key(c)
+        elif c in movement_map:
+            movement_map[c]()
+        elif c == 'q':
+            end_run()
+            return
+        elif c in ('\n', '\r', curses.KEY_ENTER):
+            win.value.install()
+            end_run()
+            return
 
 
 def get_installed_theme():
@@ -274,6 +335,7 @@ keys:
   up/down      move 1
   pgup/pgdown  move page
   home/end     go to beginning/end
+  /            search by name (enter to accept, esc to cancel)
   q            quit
   enter        enable theme and quit
 """)
